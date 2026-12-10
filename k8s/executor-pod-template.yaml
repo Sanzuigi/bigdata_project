@@ -1,0 +1,29 @@
+# Pod template for the Spark executors, used when the pipeline runs with
+#   SPARK_MASTER=k8s://https://kubernetes.default.svc:443 bash src/run_all.sh
+# Spark fills in the image, the CPU and the memory itself (see spark-executors.conf).
+# Here we only add what Spark has no option for: labels to find our pods with kubectl,
+# a short grace period so a stopped executor gives its quota back quickly, the start
+# command and some JVM limits.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app: federalist-pipeline
+    component: spark-executor
+spec:
+  terminationGracePeriodSeconds: 10
+  containers:
+    - name: spark-kubernetes-executor
+      # the Onyxia image starts VS Code by default, so we point it to the executor
+      # entrypoint that comes with Spark instead
+      command: ["/opt/spark/kubernetes/dockerfiles/spark/entrypoint.sh"]
+      env:
+        # the pod is small (832 MiB, see spark-executors.conf): one GC thread, smaller
+        # metaspace, code cache and direct buffers, and only the fast JIT compiler (the
+        # optimizing one takes a lot of native memory while it compiles), so the JVM
+        # stays under the limit
+        - name: JAVA_TOOL_OPTIONS
+          value: "-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=32m -XX:MaxDirectMemorySize=48m -Xss512k"
+        # glibc keeps one memory pool per thread by default, which adds up with Spark's threads
+        - name: MALLOC_ARENA_MAX
+          value: "2"
