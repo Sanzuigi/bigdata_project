@@ -43,9 +43,31 @@ Bucket `user-r-homsi-ece`, prefix `bigdata_project/`:
 
 After a full run: 77 objects, 36.8 MiB (2.3 MiB raw, ~3 MiB silver and gold, the rest is the CSV/JSON copies of the benchmark).
 
-## How to reproduce
+## Reproduction
 
-_TODO: step-by-step commands, restart procedure._
+From a terminal of the vscode-pyspark service:
+
+```bash
+git clone https://github.com/Sanzuigi/bigdata_project.git && cd bigdata_project
+source src/env.sh                     # BUCKET, PREFIX, S3 endpoint and credentials
+bash src/run_all.sh                   # runs the 5 steps below and keeps a log of each one in logs/
+STEPS="03 04" bash src/run_all.sh     # only some of the steps
+```
+
+Or step by step (each step only reads what the previous one wrote on S3, so any step can be run again alone):
+
+```bash
+bash src/00_ingest.sh                                                   # download + upload bronze
+spark-submit --master 'local[2]' --driver-memory 1g src/01_bronze_to_silver.py
+spark-submit --master 'local[2]' --driver-memory 1g src/02_silver_to_gold.py
+python src/03_verify_duckdb.py                                          # independent check, exit code 1 if a check fails
+spark-submit --master 'local[2]' --driver-memory 1g src/04_benchmark.py # measurements for the report
+```
+
+- **Restart:** every Spark write uses `mode("overwrite")`, so a failed step is simply launched again; nothing has to be cleaned by hand. To start from zero: `aws s3 rm --recursive s3://$BUCKET/bigdata_project/`.
+- **Memory:** the service container is limited to 2 CPU / 2000 MiB. `local[*]` sees the 24 cores of the node and the default 2 GB driver gets the pod OOM-killed, so we use `local[2]` with a 1 GB driver.
+- **On Kubernetes executors:** `SPARK_MASTER=k8s://https://kubernetes.default.svc:443 bash src/run_all.sh` adds the settings of `k8s/spark-executors.conf` and the pod template `k8s/executor-pod-template.yaml` (same image as the service, driver on the IP of the pod, 600m driver), and logs the executor pods in `logs/`. The executor pod asks for 200m CPU and 832 MiB, and the namespace only allows 1 GiB of requested memory in total: we paused our second service and lowered the memory request of this one to 150Mi (`kubectl patch statefulset <service> --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/memory","value":"150Mi"}]'`). The sizes we tried before are in the comments of `k8s/spark-executors.conf`.
+- **Expired credentials:** Onyxia credentials expire. `env.sh` tests them and falls back on the `default` AWS profile; if both fail, relaunch the service to get new ones.
 
 ## Result of the last full run (9 Dec 2026, 13:12 to 13:18 UTC, `local[2]`)
 
